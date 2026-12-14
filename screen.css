@@ -78,4 +78,44 @@ ul.sublist {
     width: 70%;
 }
 
+.blog-list {
+    padding-left: 40px;
+}
+
+.blog-list li {
+    margin: 0.8em 0;
+}
+
+.blog-date {
+    color: #a0c8a0;
+    font-size: 0.9em;
+}
+
+.blog-post {
+    max-width: 48em;
+    margin: 0 auto;
+}
+
+.blog-post pre {
+    overflow-x: auto;
+    padding: 1em;
+    background: #001500;
+    border: 1px solid green;
+}
+
+.blog-post code {
+    font-family: inherit;
+}
+
+.blog-post blockquote {
+    margin-left: 25px;
+    padding-left: 1em;
+    border-left: 2px solid green;
+    color: #a0c8a0;
+}
+
+.blog-nav {
+    margin: 1em 15px;
+}
+
 

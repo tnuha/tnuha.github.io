@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Refactoring sucks but your code needs audited — tuna.science</title>
+  <link href="../screen.css" rel="stylesheet">
+  <link rel="shortcut icon" href="../favicon.ico" />
+</head>
+<body>
+  <h2>$&gt; blog</h2>
+  <nav class="blog-nav"><a href="../">home</a> | <a href="./">blog</a></nav>
+  <article class="blog-post">
+  <h1>Refactoring sucks but your code needs audited</h1>
+  <p class="blog-date">2026-12-13</p>
+  <p>I think a lot of us have seen that normal distribution wojak meme
+with an amateur on one end, an esoteric philosopher on the other,
+and the average case in the middle, and both ends
+agree that some stupid way about something is actually
+the best way.
+This blog is one part the previous point applied to firmware rehosting,
+another part relating to John Regehr's post on
+<a href="https://blog.regehr.org/archives/1687">writing fuzzable code</a>,
+and another part a discussion of a new method we used
+to find a few bugs in littlefs.</p>
+<p>Essentially, somewhat selfishly,
+I subjected myself and my senioritis friends to a very
+painfully naive approach towards firmware rehosting
+for the sake of dynamic analysis in my advisor's
+CPS/IoT security class.
+This was selfish in that I've been working on research
+in this particular direction and wanted to experience
+first hand how "bad" it could get.
+Frankly I owe these guys for going through with this
+instead of something more fun like an RF spoofing attack.</p>
+<p>The approach was to meet the C and C++ people where they were
+in the claim that their language is "just" portable assembly;
+any logic that works for a particular thing <em>should</em> Just Work™
+for anything that a compiler for their language targets.
+And I mean, yeah, for the most part this applies.
+the "module system", if you can call a pile of header files that,
+for these languages should make it easy for an individual source file
+that doesn't have special hardware interfacing logic
+should "just" cleanly translate to another host architecture.
+That is, until the Rot hits your codebase
+and every rule of "separation of concerns" and "clean code"
+and everything else goes out the window.</p>
+<h3>And thus, the bell curve</h3>
+<p>We set the stage with a handful of firmware modules from
+<a href="https://ardupilot.org/">ardupilot</a>:
+<a href="https://github.com/littlefs-project/littlefs">littlefs</a>,
+<a href="https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_GPS/AP_GPS_NMEA.cpp">AP_GPS_NMEA</a>,
+and <a href="https://github.com/ArduPilot/ardupilot/tree/master/libraries/AP_JSON">AP_JSON</a>.
+AP_GPS_NMEA relies heavily on specialized nautical hardware,
+but has its own <a href="https://en.wikipedia.org/wiki/NMEA_0183">data specification underlying the GPS system</a>,
+so our testing largely honed in on this.</p>
+<p>Folks in the programming language implementation space are likely aware
+of how common it is for a home-grown parser breaking,
+so they might intuit that these last two systems would be ripe for the picking.
+These actually ended up being the most robust.</p>
+<p>Ardupilot is, as a lot of C++ codebases are,
+a kind of tangled web of inheritance between classes.
+If class <code>B</code> inherits from class <code>A</code>,
+you sure as hell can't instantiate a <code>B</code> if you can't instantiate an <code>A</code>,
+no matter <em>what</em> you're trying to do with that class.
+Ardupilot basically tells you
+"Some logic that should otherwise be stateless is tied to some abstract peripheral?
+Don't even think about invoking that logic without figuring out how to perform
+that instantiation. And no, I'm not going to use it even if you can figure it out."</p>
+<p>So, a cheap way around this is to spend a non-negligible amount of time forking the project,
+discovering which dependencies actually matter and which don't, and
+following through on the usual harnessing song and dance.
+So, don't get me wrong: this is still fuzzing applied to a large codebase worked on
+by hobbyists, engineers in the American defense industry, academics, etc.
+Pains in harnessing this project are paramount.
+But I think the following line count for the diff we developed to
+<a href="https://github.com/tnuha/AP_GPS_Fuzzer">harness the GPS NMEA module</a>
+accompanied by <a href="https://github.com/tnuha/AP_GPS_Fuzzer/blob/main/harness.cpp">the harness code itself</a>
+should say <em>something</em> about how much architecture at large can really hurt or help
+when auditing a project.</p>
+<pre><code class="language-bash">❯ wc -l ardupilot.patch 
+7153 ardupilot.patch
+</code></pre>
+<pre><code class="language-c++">extern &quot;C&quot; int LLVMFuzzerTestOneInput(uint8_t *data, size_t len) {
+  auto gps = AP_GPS();
+  auto params = AP_GPS::Params();
+
+  Fuzz::UARTDriver uart(0);
+  AP_GPS::GPS_State state{};
+  AP_GPS_NMEA nmea(gps, params, state, &amp;uart);
+
+  for (size_t i = 0; i &lt; len; i++)
+    nmea._decode(data[i]);
+
+  return 0;
+}
+</code></pre>
+<p>AP_JSON has similar results as we found
+<a href="https://github.com/Gwalker1313/ardupilot-fuzzers/tree/main/ap-json-fuzzer">here</a>.</p>
+<p>In contrast, a module with likely more eyes on it than ardupilot's nautical GPS system,
+littlefs, is literally just two C source files.
+Its entire interface fits into a 790 line header file, counting whitespace,
+comments, etc. The filesystem can be given a single memory region and go on with its life.
+Surely, we thought, this codebase is small enough to where
+our fuzzing efforts will largely be a waste of time.
+Maybe someone formally verified it, or OSSFuzz has it covered, something to this effect.</p>
+<p>We found two bugs. Both of which by intentionally mutating bytes already in storage,
+which we believe to be reasonable within the context of microcontrollers.</p>
+<h3>Bug one</h3>
+<p>Bugtracker link <a href="https://github.com/littlefs-project/littlefs/issues/1254">here</a>,
+but essentially we have another case of a use-after-free sort of bug where
+global state still indicates that a move is pending, despite global state up the chain
+being invalid to permit this sort of action.</p>
+<p>Personally, if I revisit this project, this would be one I'd like to see be turned into a
+proof of concept as a vulnerability.</p>
+<h3>Bug two</h3>
+<p>Bugtracker link <a href="https://github.com/littlefs-project/littlefs/issues/1255">here</a>.
+Ironically, some logic surrounding orphaning a commit results in data recovery.</p>
+<p>Like the previous bug, this is kind of an approximation of a voltage attack while data is in transit,
+or something getting corrupted in persistent storage before control is returned to lfs's logic.
+Data recovery after a semantically valid deletion is always a scary consequence.</p>
+<h2>Stupid direct targets can be more fruitful!</h2>
+<p>So, what did we learn? More or less, firmware rehosting is a large space
+obviously because of limitations like this where dependent hardware has critical implications on the system,
+but in seemingly small and self-contained pieces, this can <em>still</em> manifest as a blocker.
+Your sweet json parser optimized for your specific in-house ASIC may be written in C,
+but if it depends on some I/O configuration, it'll need some refactoring before it can be tested!</p>
+<p>On the flip side, I get the impression that littlefs hasn't been externally audited like this
+largely because of the implicit hardware dependency. This is a storage module, after all,
+and as everyone knows storage needs, well, hardware storage.
+But your average workstation will sometimes have the requisite peripherals to conduct these
+sorts of experiments without performing a full, state-of-the-art, QEMU-driven
+firmware rehosting to analyze your module's logic.</p>
+</article>
+</body>
+</html>
