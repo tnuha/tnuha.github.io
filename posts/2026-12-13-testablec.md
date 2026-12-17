@@ -34,6 +34,11 @@ should "just" cleanly translate to another host architecture.
 That is, until the Rot hits your codebase
 and every rule of "separation of concerns" and "clean code"
 and everything else goes out the window.
+This is ultimately the root of the firmware rehosting space,
+which includes some classics like [HALucinator](<https://www.usenix.org/conference/usenixsecurity20/presentation/clements>),
+and a recent personal favorite, the [Penguin](<https://github.com/rehosting/penguin>) rehoster.
+Each of these approximate hardware access as far as system coherency is concerned,
+but typically assumes that a naive rehosting approach is invalid.
 
 ### And thus, the bell curve
 
